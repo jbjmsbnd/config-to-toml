@@ -1,8 +1,9 @@
 """Parser for the study configuration language.
 
 Consumes a token list from src.lexer and builds a value tree of
-Python objects: int, str, list, dict, and constant markers.
-Constant markers are resolved in a later step.
+Python objects: int, str, list, dict. Constant declarations of the
+form `var name := value` are collected first; references `|name|`
+inside the final value are resolved against that table.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from src.lexer import Token
 
 @dataclass(frozen=True)
 class ConstRef:
-    """Unresolved reference to a constant declared with var."""
+    """Reference to a constant declared with var."""
 
     name: str
     line: int
@@ -114,9 +115,60 @@ def _parse_const(st: _Stream) -> ConstRef:
     return ConstRef(name_tok.value, name_tok.line, name_tok.col)
 
 
+def _resolve(value: object, consts: dict[str, object]) -> object:
+    """Replace every ConstRef in value with its declared value."""
+    if isinstance(value, ConstRef):
+        if value.name not in consts:
+            raise ParseError(
+                f"line {value.line}, col {value.col}: "
+                f"unknown constant {value.name!r}"
+            )
+        return consts[value.name]
+    if isinstance(value, list):
+        return [_resolve(v, consts) for v in value]
+    if isinstance(value, dict):
+        return {k: _resolve(v, consts) for k, v in value.items()}
+    return value
+
+
+def _parse_var(st: _Stream, consts: dict[str, object]) -> None:
+    """Parse one `var name := value` and register the constant."""
+    st.expect("VAR")
+    name_tok = st.expect("NAME")
+    st.expect("ASSIGN")
+    raw = _parse_value(st)
+    resolved = _resolve(raw, consts)
+    if name_tok.value in consts:
+        raise ParseError(
+            f"line {name_tok.line}, col {name_tok.col}: "
+            f"duplicate constant {name_tok.value!r}"
+        )
+    consts[name_tok.value] = resolved
+
+
 def parse(tokens: list[Token]) -> object:
-    """Parse a single top-level value from the token stream."""
+    """Parse a single top-level value (no var declarations)."""
     st = _Stream(tokens)
     value = _parse_value(st)
     st.expect("EOF")
     return value
+
+
+def parse_program(tokens: list[Token]) -> object:
+    """Parse var declarations followed by one final value.
+
+    Constants are resolved in declaration order: a later var may
+    reference an earlier one. The returned value has no ConstRef.
+    """
+    st = _Stream(tokens)
+    consts: dict[str, object] = {}
+    while st.peek().kind == "VAR":
+        _parse_var(st, consts)
+    if st.peek().kind == "EOF":
+        raise ParseError(
+            f"line {st.peek().line}, col {st.peek().col}: "
+            "expected value after declarations"
+        )
+    value = _parse_value(st)
+    st.expect("EOF")
+    return _resolve(value, consts)
