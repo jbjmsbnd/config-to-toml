@@ -3,7 +3,7 @@
 Splits source text into tokens with line and column positions.
 Comments are dropped: single-line comments start with a quote
 character and run to end of line; multi-line comments are
-delimited by =begin and =cut at the start of a line.
+delimited by =begin (at line start) and =cut (anywhere).
 """
 
 from __future__ import annotations
@@ -95,8 +95,9 @@ def _skip_single_line_comment(cur: _Cursor) -> None:
 
 
 def _skip_multiline_comment(cur: _Cursor) -> bool:
-    """Try to consume =begin ... =cut block at line start.
+    """Try to consume a =begin ... =cut block.
 
+    =begin must stand at line start; =cut may appear anywhere.
     Returns True if a block was consumed, False otherwise.
     Raises LexError if =begin is not closed by =cut.
     """
@@ -109,7 +110,7 @@ def _skip_multiline_comment(cur: _Cursor) -> bool:
     start_line = cur.line
     cur.advance(6)
     while not cur.eof():
-        if cur.peek() == "=" and cur.at_line_start():
+        if cur.peek() == "=":
             if cur.src[cur.pos:cur.pos + 4] == "=cut":
                 cur.advance(4)
                 return True
