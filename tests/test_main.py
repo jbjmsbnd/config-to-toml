@@ -23,24 +23,55 @@ def test_parser_output_required() -> None:
         parser.parse_args([])
 
 
-def test_translate_stub_returns_empty() -> None:
-    """Stub translate returns an empty string."""
-    assert translate("anything") == ""
+def test_translate_simple_dict() -> None:
+    """translate produces TOML for a simple dict."""
+    assert translate("{ a -> 1. }") == "a = 1\n"
 
 
-def test_main_writes_empty_file(
+def test_translate_with_const() -> None:
+    """translate resolves constants before writing TOML."""
+    src = "var n := 5 { a -> |n|. }"
+    assert translate(src) == "a = 5\n"
+
+
+def test_translate_lexer_error() -> None:
+    """Lexer error propagates as LexError."""
+    from src.lexer import LexError
+
+    with pytest.raises(LexError):
+        translate("@")
+
+
+def test_translate_parse_error() -> None:
+    """Parse error propagates as ParseError."""
+    from src.parser import ParseError
+
+    with pytest.raises(ParseError):
+        translate("{ a -> 1 }")
+
+
+def test_translate_root_not_dict() -> None:
+    """Non-dict root raises TomlWriteError."""
+    from src.toml_writer import TomlWriteError
+
+    with pytest.raises(TomlWriteError):
+        translate("42")
+
+
+def test_main_writes_toml_file(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """main() writes an empty TOML file and returns 0."""
+    """main() writes TOML file and returns 0."""
     out = tmp_path / "out.toml"
     monkeypatch.setattr(
-        "sys.stdin", _FakeStdin("var x := 1")
+        "sys.stdin", _FakeStdin("{ a -> 1. b -> [[x]]. }")
     )
     code = main(["--output", str(out)])
     assert code == 0
-    assert out.is_file()
-    assert out.read_text(encoding="utf-8") == ""
+    text = out.read_text(encoding="utf-8")
+    assert 'a = 1' in text
+    assert 'b = "x"' in text
 
 
 def test_main_empty_output_returns_2(
@@ -53,6 +84,34 @@ def test_main_empty_output_returns_2(
     err = capsys.readouterr().err
     assert code == 2
     assert "output" in err
+
+
+def test_main_lexer_error_returns_1(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lexer error returns exit code 1 and prints message."""
+    out = tmp_path / "out.toml"
+    monkeypatch.setattr("sys.stdin", _FakeStdin("@"))
+    code = main(["--output", str(out)])
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "Error:" in err
+
+
+def test_main_parse_error_returns_1(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Parse error returns exit code 1."""
+    out = tmp_path / "out.toml"
+    monkeypatch.setattr("sys.stdin", _FakeStdin("{ a -> 1 }"))
+    code = main(["--output", str(out)])
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "Error:" in err
 
 
 class _FakeStdin:

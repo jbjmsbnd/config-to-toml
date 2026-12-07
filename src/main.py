@@ -1,9 +1,8 @@
 """CLI entry point for config-to-toml.
 
-Reads text on the study configuration language from stdin and
-writes TOML to the file given by --output. Real parsing and
-translation are implemented in later steps; for now the program
-only reads stdin and writes an empty TOML file.
+Reads text on the study configuration language from stdin, parses
+it, and writes the equivalent TOML to the file given by --output.
+Lexer, parser and TOML errors are reported on stderr.
 """
 
 from __future__ import annotations
@@ -11,6 +10,10 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+
+from src.lexer import LexError, tokenize
+from src.parser import ParseError, parse_program
+from src.toml_writer import TomlWriteError, to_toml
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -30,11 +33,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def translate(source: str) -> str:
-    """Translate configuration source text to TOML text.
-
-    Stub: returns empty TOML. Real parsing is added in later steps.
-    """
-    return ""
+    """Translate configuration source text to TOML text."""
+    tokens = tokenize(source)
+    value = parse_program(tokens)
+    return to_toml(value)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -47,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
     source = sys.stdin.read()
     try:
         result = translate(source)
-    except ValueError as exc:
+    except (LexError, ParseError, TomlWriteError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     Path(args.output).write_text(result, encoding="utf-8")
